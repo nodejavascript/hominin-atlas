@@ -42,6 +42,10 @@
 
     <link rel="stylesheet" href="./styles.css" />
 
+    <!-- Part 18: the page reports its own errors. It posts to /api/fault on this origin, and the
+         `record-fault` relay holds this project's token — no credential is ever in the page. -->
+    <script src="./rollbar.js" defer></script>
+
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",

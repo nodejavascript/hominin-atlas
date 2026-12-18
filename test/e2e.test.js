@@ -89,7 +89,7 @@ before(async () => {
   } catch {
     browser = await chromium.launch();
   }
-  page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
@@ -294,9 +294,11 @@ test('the flat map zooms, and can be fitted back to the world', async () => {
   const fitDiff = await pixelDiff(before, await shot());
   assert.ok(fitDiff < 0.005, `fit left ${fitDiff.toFixed(4)} of the map changed`);
 
-  // Put back the state the rest of the file expects.
+  // Put back the state the rest of the file expects. Since 18 December 2026 that state is
+  // reduced motion: the page is opened with it (site standard 6h — a motion-on page repaints the
+  // map every frame, and headless Chrome draws in software, which pegged the suite at ~7 cores).
   await page.evaluate(() => localStorage.removeItem('analytics_consent'));
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.reload({ waitUntil: 'load' });
   await sleep(700);
   assert.equal(await page.locator('#consentBar').isVisible(), true, 'the bar did not come back');
@@ -591,6 +593,10 @@ test('a locality and a route both stay after their own window closes', async () 
 });
 
 test('a dot grows into place when it appears', async () => {
+  // 🔴 MOTION ON FOR THIS ONE — 18 December 2026, site standard 6h. The suite runs in reduced
+  // motion, where a dot is drawn at full size already (`grow = reduceMotion ? 1 : …`) and there
+  // is nothing arriving to count. This is the one test whose subject IS the animation.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   // The count is published by the page, because a screenshot can show that
   // something was painted and cannot say whether it was still arriving.
   await page.goto(`${BASE}?at=45000`, { waitUntil: 'domcontentloaded' });
@@ -604,6 +610,7 @@ test('a dot grows into place when it appears', async () => {
   assert.ok(early.drawn > 0, 'nothing is on the map, so there is nothing to arrive');
   assert.ok(early.arriving > 0, 'the dots were drawn with nothing arriving');
   assert.equal(settled, 0, 'the dots never finished arriving');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
 });
 
 test('start over goes back to the oldest moment and runs from it', async () => {

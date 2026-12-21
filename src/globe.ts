@@ -57,6 +57,25 @@ function ll2v(lat: number, lon: number, r: number): THREE.Vector3 {
 
 // ── the globe ─────────────────────────────────────────────────────────────────
 
+/**
+ * What the reader gets when this browser will not make a WebGL context: a plain
+ * sentence in the globe's box, and a view object that answers every call and does
+ * nothing. The rest of the page keeps working, and nothing throws.
+ */
+function failedView(container: HTMLElement, error?: unknown): MapViewApi {
+  container.replaceChildren();
+  const note = document.createElement('p');
+  note.className = 'viewfail';
+  note.textContent =
+    'The globe needs WebGL, and this browser would not give it a context. The flat map still works.';
+  container.appendChild(note);
+  // A probe that already said no is not news. Anything that gets here with a
+  // context still in hand is, so only that is reported.
+  if (error !== undefined) console.warn('hominin-atlas: no WebGL context for the globe:', error);
+  const inert = (): void => {};
+  return { setYears: inert, setFilter: inert, focusOn: inert, resetView: inert, resize: inert, dispose: inert };
+}
+
 export function createGlobe(
   container: HTMLElement,
   onSelect: SelectHandler,
@@ -75,11 +94,37 @@ export function createGlobe(
   key.position.set(1.2, 0.7, 1.6);
   camera.add(key);
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  // Ask for a context on a throwaway canvas first. Constructing the renderer to
+  // find out costs three console errors before it throws, and a browser with
+  // hardware acceleration off is a common way to land here.
+  let probe: WebGLRenderingContext | WebGL2RenderingContext | null = null;
+  try {
+    const test = document.createElement('canvas');
+    probe = (test.getContext('webgl2') ?? test.getContext('webgl')) as WebGL2RenderingContext | null;
+  } catch {
+    probe = null;
+  }
+  if (!probe) return failedView(container);
+
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  } catch (error) {
+    // A browser with hardware acceleration off, or a driver that refuses a
+    // context, makes this constructor throw. Uncaught, that took the whole page
+    // down — the flat map, the charts and the buttons with it — for a feature
+    // the reader never asked for. Paint the reason in the same box instead and
+    // hand back the same API, inert.
+    return failedView(container, error);
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.domElement.classList.add('globecanvas');
   container.appendChild(renderer.domElement);
+
+  // The reader's system has asked for reduced motion: no idle spin, no pulsing ring, no dot
+  // growing in — the same three things flatmap.ts switches off (site standard 6h, 21 December 2026).
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
   const globe = new THREE.Group();
   globe.rotation.order = 'YXZ';
@@ -197,7 +242,7 @@ export function createGlobe(
   controls.enablePan = false;
   controls.minDistance = 1.6;
   controls.maxDistance = 6;
-  controls.autoRotate = true;
+  controls.autoRotate = !reduceMotion;
   controls.autoRotateSpeed = 0.32;
   controls.rotateSpeed = 0.55;
 
@@ -347,8 +392,9 @@ export function createGlobe(
       globe.rotation.y += dt * 0.06;
     }
 
-    // The rings pulse so a contact event reads as an event rather than a mark.
-    const pulse = (now % 2400) / 2400;
+    // The rings pulse so a contact event reads as an event rather than a mark — and hold still
+    // when the reader asked for reduced motion.
+    const pulse = reduceMotion ? 0.35 : (now % 2400) / 2400;
     for (const ring of contacts) {
       const live = ring.userData.live === true;
       ring.visible = live;
@@ -364,7 +410,7 @@ export function createGlobe(
       const dot = dots[i]!;
       if (!dot.visible) continue;
       if (arrivedAt[i]! < 0) arrivedAt[i] = now;
-      const grow = Math.min(1, (now - arrivedAt[i]!) / ARRIVE_MS);
+      const grow = reduceMotion ? 1 : Math.min(1, (now - arrivedAt[i]!) / ARRIVE_MS);
       if (grow < 1) arriving += 1;
       const ease = 1 - Math.pow(1 - grow, 3);
       dot.scale.setScalar(((dot.userData.base as number) ?? 0.01) * (0.35 + 0.65 * ease));
@@ -405,7 +451,7 @@ export function createGlobe(
     resetView() {
       targetY = 0;
       targetX = 0;
-      controls.autoRotate = true;
+      controls.autoRotate = !reduceMotion;
     },
     resize,
     dispose() {
